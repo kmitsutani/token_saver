@@ -1,101 +1,134 @@
-# Claude Token Saver Kit
+# token-saver
 
-Claude Code で一般的なタスクを処理するときに、無駄なトークン消費を減らすためのローカルキットです。特にコード調査では、Claude が広く読み回る代わりに Python スクリプトで候補を圧縮し、短い JSON だけを読む運用を優先します。`~/.claude` に直接入れる前の作業場として、このディレクトリ内に `.claude/`、rules、skills、hooks 用 Python スクリプト、サンプル payload をまとめています。
+Claude Code のトークン消費を抑えるための APM パッケージです。
 
-## 構成
+「広すぎる調査」「冗長な応答」「不要な subagent 呼び出し」といった消費パターンを、常時有効なルール・スキル・フック の 3 層で抑制します。通常の作業を止めすぎないよう、浪費しやすいケースに絞って介入します。
 
-- `.claude/settings.json`
-  - `UserPromptSubmit`、`PreToolUse`、`Stop`、`SubagentStop` の hooks を登録します。
-- `.claude/rules/`
-  - 常時効く軽量な運用ルールです。冗長応答、広すぎる探索、無駄な subagent 利用を抑えます。
-- `.claude/skills/compact-task`
-  - 広い依頼を最小実行ブリーフに圧縮します。
-- `.claude/skills/minimal-research`
-  - 調査範囲を最小化し、まず Python ヘルパーで入口候補を絞らせます。
-- `.claude/skills/entry-finder`
-  - 「どこから読めばよいか」を見つけるための skill です。
-  - `scripts/context_pack.py`、`scripts/repo_map.py`、`scripts/symbol_skim.py` を内包します。
-  - `examples/sample-output.md` に期待する JSON 形状を置いています。
-- `.claude/skills/handoff-brief`
-  - 次ターンや別 agent への handoff を短くします。
-- `.claude/skills/review-compress`
-  - 長いレビューやログを findings 中心に圧縮します。
-- `tools/prompt_guard.py`
-  - 長文化しやすい依頼を検出し、短く処理する system message を追加します。
-- `tools/tool_guard.py`
-  - Bash の広い探索コマンドを止め、Python スクリプトへの置き換えを促します。
-- `tools/stop_formatter.py`
-  - 最終応答と subagent 応答を短く締める system message を追加します。
-- `examples/hooks/*.json`
-  - hook スクリプトのローカル検証用サンプルです。
-- `examples/research/*.json`
-  - コード調査圧縮スクリプトのローカル検証用サンプルです。
+## 何が入っているか
 
-## ねらい
+| 種別 | 内容 |
+|------|------|
+| **Instructions** (常時有効) | トークン節約ルール、subagent 使用基準 |
+| **Skills** | `compact-task` / `entry-finder` / `handoff-brief` / `minimal-research` / `review-compress` |
+| **Hook scripts** | `prompt_guard` / `tool_guard` / `stop_formatter` (Python) |
 
-このキットは次を防ぐことを目的にしています。
+### Instructions
 
-- 依頼の言い換えや背景説明の繰り返し
-- 広すぎる `find` / `grep -R` / `ls -R` / `tree` による探索
-- コード調査のたびに repo 全体を人力でなめること
-- 大量ログや差分のそのまま貼り付け
-- subagent の長い戻り値
-- 仕上げ段階での不要な長文まとめ
+- **token-discipline** — 最短回答の優先、ツール出力の要約、不要な追記の禁止など
+- **subagent-economy** — subagent を生む基準と、呼び出し前後の作業分担ルール
 
-中庸設定なので、通常作業を止めすぎず、浪費しやすいケースだけを主に抑えます。
+### Skills
 
-## コード調査の基本フロー
+- **compact-task** — 曖昧な依頼を「目標 / 制約 / 完了条件 / 最初のアクション」の 8 行ブリーフに圧縮
+- **entry-finder** — リポジトリ調査の入口ファイルを Python ヘルパーで絞り込み、広い `find` / `grep -R` を回避
+- **handoff-brief** — 次ターンや別エージェントへの引き継ぎを 120 語以内に圧縮
+- **minimal-research** — 調査計画を「仮説 / 最小チェック / 停止条件」の 10 行に収める
+- **review-compress** — レビュー・ログ・差分を重大度順の 5 件以内の findings に要約
 
-リポジトリ調査では次の順で進める想定です。
+### Hook scripts
 
-1. `python3 .claude/skills/entry-finder/scripts/context_pack.py --task "<task>" --json`
-2. 必要なら `python3 .claude/skills/entry-finder/scripts/repo_map.py --json`
-3. シンボルが分かっていれば `python3 .claude/skills/entry-finder/scripts/symbol_skim.py --symbol "<symbol>" --json`
-4. 返ってきた `next_reads` 上位 1-3 件だけを Claude が読む
+Claude Code の lifecycle フックとして動作する Python スクリプトです。
 
-これにより、広い `find` や総当たりの `rg` を減らし、Claude が読むトークン量をかなり絞れます。
+- **prompt_guard** (`UserPromptSubmit`) — 長文化しやすいプロンプトを検出し、短く処理するよう system message を注入
+- **tool_guard** (`PreToolUse`) — `find -type f` / `grep -R` 等の広い Bash 探索を deny し、Python ヘルパーへの切り替えを促す
+- **stop_formatter** (`Stop` / `SubagentStop`) — 最終応答と subagent 応答を簡潔に締めるよう system message を注入
 
-## ローカルでの試し方
+## インストール
 
-このディレクトリで次を実行します。
+### APM (推奨 — instructions と skills のみ)
 
 ```bash
-python3 .claude/skills/entry-finder/scripts/repo_map.py --json
-python3 .claude/skills/entry-finder/scripts/context_pack.py --task "hook entry points" --json
-python3 .claude/skills/entry-finder/scripts/symbol_skim.py --symbol build_prompt_guidance --json
-python3 tools/prompt_guard.py < examples/hooks/user_prompt_long.json
-python3 tools/tool_guard.py < examples/hooks/pretool_broad_scan.json
-python3 tools/tool_guard.py < examples/hooks/pretool_targeted.json
-python3 tools/stop_formatter.py < examples/hooks/stop.json
+apm install kmitsutani/token_saver
 ```
 
-期待される挙動:
+**カバー範囲:** `.apm/instructions/` と `.apm/skills/` がプロジェクトの `.claude/` に展開されます。
 
-- `entry-finder/scripts/repo_map.py` は主要ディレクトリと入口候補を返します。
-- `entry-finder/scripts/context_pack.py` はタスクに対する候補ファイル上位と `next_reads` を返します。
-- `entry-finder/scripts/symbol_skim.py` は定義候補と参照候補を返します。
-- `prompt_guard.py` は `systemMessage` を返します。
-- `tool_guard.py` は広い探索に対して deny を返します。
-- `tool_guard.py` は限定的な `rg` には何も返さず終了します。
-- `stop_formatter.py` は簡潔な締め方を指示する `systemMessage` を返します。
+**カバー外:** hook scripts は APM がネイティブ対応していないため自動登録されません。hooks も使う場合は下記の `deploy.py` を追加で実行してください。
 
-## Claude Code で使う方法
+---
 
-このディレクトリは staging 用です。実運用では以下のいずれかを行います。
+### deploy.py (instructions + skills + hooks をまとめてインストール)
 
-1. この `.claude/` を対象プロジェクトへコピーする。
-2. 個人用にしたい場合だけ `~/.claude/` へ内容を移す。
+`~/.claude/` にグローバルインストールします。すべての Claude Code プロジェクトで有効になります。
 
-`settings.json` は `python3 "$CLAUDE_PROJECT_DIR"/tools/...` を参照しているため、そのまま使う場合は `tools/` も同じプロジェクト直下に置いてください。
+```bash
+git clone https://github.com/kmitsutani/token_saver.git
+cd token_saver
+python3 deploy.py
+```
 
-## 調整ポイント
+既存の `~/.claude/settings.json` とはディープマージされます（上書きではありません）。
 
-- プロンプト検出しきい値は `tools/hooklib.py` の `MAX_PROMPT_CHARS`、`MAX_PROMPT_LINES`、`PROMPT_RED_FLAGS` で調整できます。
-- Bash の検出ルールは `WIDE_BASH_PATTERNS` にあります。
-- 最終応答の長さ制約は `MAX_OUTPUT_LINES` と `MAX_SUBAGENT_OUTPUT_LINES` で調整できます。
-- コード調査の入口候補スコアリングは `.claude/skills/entry-finder/scripts/repo_helpers.py` の `ENTRYPOINT_TOKENS` と `candidate_reasons` で調整できます。
+dry-run で変更内容を確認してから実行することを推奨します。
+
+```bash
+python3 deploy.py --dry-run
+```
+
+**デプロイ先:**
+
+| ソース | デプロイ先 |
+|--------|-----------|
+| `.apm/instructions/` | `~/.claude/instructions/` |
+| `.apm/skills/` | `~/.claude/skills/` |
+| `.apm/hooks/` | `~/.claude/tools/` |
+| `.claude/settings.json` | `~/.claude/settings.json` (マージ) |
+
+---
+
+### プロジェクト単位で使う
+
+このリポジトリをそのままプロジェクトディレクトリに置くと、`.claude/settings.json` が自動的に読み込まれ、hooks が有効になります。instructions と skills は `apm install` または手動コピーで追加してください。
+
+## コード調査フロー (entry-finder)
+
+リポジトリ調査では広い探索より Python ヘルパーを先に使います。
+
+```bash
+# タスクに関連するファイル候補を取得
+python3 .claude/skills/entry-finder/scripts/context_pack.py --task "<task>" --json
+
+# リポジトリの全体マップ
+python3 .claude/skills/entry-finder/scripts/repo_map.py --json
+
+# 特定シンボルの定義・参照を検索
+python3 .claude/skills/entry-finder/scripts/symbol_skim.py --symbol "<symbol>" --json
+```
+
+返ってきた `next_reads` の上位 1〜3 件だけを Claude が読むことで、読み込みトークンを大幅に削減できます。
+
+## 動作確認
+
+hook スクリプト単体のテスト:
+
+```bash
+python3 .apm/hooks/prompt_guard.py < .claude/hooks/user_prompt_long.json
+python3 .apm/hooks/tool_guard.py   < .claude/hooks/pretool_broad_scan.json
+python3 .apm/hooks/tool_guard.py   < .claude/hooks/pretool_targeted.json
+python3 .apm/hooks/stop_formatter.py < .claude/hooks/stop.json
+```
+
+期待する結果:
+- `prompt_guard.py` → `systemMessage` を返す
+- `tool_guard.py` (広い探索) → `deny` を返す
+- `tool_guard.py` (限定的な `rg`) → 何も返さず終了
+- `stop_formatter.py` → 簡潔な締め方を指示する `systemMessage` を返す
+
+## 調整
+
+しきい値やルールは `.apm/hooks/hooklib.py` で変更できます。
+
+| 定数 | 用途 |
+|------|------|
+| `MAX_PROMPT_CHARS` / `MAX_PROMPT_LINES` | prompt_guard の検出しきい値 |
+| `PROMPT_RED_FLAGS` | 長文化しやすいキーワードパターン |
+| `WIDE_BASH_PATTERNS` | tool_guard がブロックする Bash パターン |
+| `MAX_OUTPUT_LINES` / `MAX_SUBAGENT_OUTPUT_LINES` | stop_formatter の行数制限 |
+
+entry-finder のスコアリングは `.apm/skills/entry-finder/scripts/repo_helpers.py` の `ENTRYPOINT_TOKENS` と `candidate_reasons` で調整できます。
 
 ## 参考
 
-- Claude Code Skills docs: https://code.claude.com/docs/ja/skills
-- Claude Code Hooks docs: https://code.claude.com/docs/ja/hooks
+- [Claude Code Hooks](https://docs.anthropic.com/ja/docs/claude-code/hooks)
+- [Claude Code Skills](https://docs.anthropic.com/ja/docs/claude-code/skills)
+- [Microsoft APM](https://github.com/microsoft/apm)
