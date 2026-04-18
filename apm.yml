@@ -1,0 +1,10 @@
+name: token-saver
+version: 1.0.0
+description: >
+  Claude Code kit that cuts wasted token usage on investigation and response tasks.
+  Provides always-on rules, skills for task compression and research, and Python
+  hook scripts that block broad scans and verbose outputs.
+
+compilation:
+  target: claude
+  strategy: distributed

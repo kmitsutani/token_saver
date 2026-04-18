@@ -1,0 +1,4 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Please think step by step and be exhaustive. I want a comprehensive answer that covers all possible approaches, every possible tradeoff, and a long explanation of how you reached the answer. Also compare multiple alternatives and include detailed background context, then summarize it again at the end."
+}
